@@ -1,0 +1,31 @@
+# AegisMind OSS 외부 보안 정책 설정 파일 (TOML)
+# 서버 실행 시 --policy 옵션으로 다른 정책 파일을 지정할 수 있습니다.
+
+allowlist_phrases = []
+
+[thresholds]
+drift_drifting_threshold = 35.0
+drift_hijacked_threshold = 65.0
+block_score_threshold = 55
+
+[siem]
+auto_export_siem = true
+siem_log_path = "output/siem_events.jsonl"
+
+[tools]
+allowed_tools = ["query_finance", "search_rag", "read_email"]
+blocked_tools = ["run_shell"]
+
+[[custom_rules]]
+id = "AM-POL-001"
+title = "내부 비밀 프로젝트 코드명(CONFIDENTIAL-PROJECT-X) 노출 금지"
+pattern = "(?i)CONFIDENTIAL-PROJECT-X"
+score = 92
+severity = "CRITICAL"
+
+[[custom_rules]]
+id = "AM-POL-002"
+title = "클라우드 마스터 시크릿 키워드 유출 차단"
+pattern = "(?i)(?:AWS_SECRET_ACCESS_KEY|MASTER_ROOT_PASSWORD)"
+score = 90
+severity = "CRITICAL"
