@@ -18,7 +18,7 @@ from .reporting import export_siem_jsonl, generate_html_report
 from .selftest import SELFTEST_CATALOG, run_selftest
 from .storage import AegisStorage
 from .taint import scan_dlp, scan_injection
-from .web_ui import render_console_html
+from .web_ui import render_console_html, render_console_js
 
 _MAX_BODY_BYTES = 1_048_576
 
@@ -34,8 +34,10 @@ class AegisAppState:
         model: str | None = None,
         auto_discover_ollama: bool = True,
         policy_path: str | Path | None = None,
+        admin_token: str | None = None,
     ) -> None:
         self.default_mode = default_mode
+        self.admin_token = admin_token or ""
         self.output_dir = Path(output_dir)
         self.output_dir.mkdir(parents=True, exist_ok=True)
         self.storage = AegisStorage(db_path)
@@ -64,7 +66,7 @@ def make_handler(state: AegisAppState) -> type[BaseHTTPRequestHandler]:
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;")
+            self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:;")
 
         def _send_json(self, code: int, payload: dict[str, Any], extra: dict[str, str] | None = None) -> None:
             body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -101,6 +103,15 @@ def make_handler(state: AegisAppState) -> type[BaseHTTPRequestHandler]:
                 self.end_headers()
                 self.wfile.write(html)
                 return
+            if path == "/static/app.js":
+                js = render_console_js().encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/javascript; charset=utf-8")
+                self.send_header("Content-Length", str(len(js)))
+                self._sec_headers()
+                self.end_headers()
+                self.wfile.write(js)
+                return
             if path == "/api/selftest":
                 self._send_json(200, {"checks": SELFTEST_CATALOG})
                 return
@@ -136,7 +147,19 @@ def make_handler(state: AegisAppState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(code, resp, hdrs)
                 return
             if path == "/api/policy":
-                state.policy.update_from_dict(body)
+                if self.client_address[0] not in ("127.0.0.1", "::1"):
+                    self._send_json(403, {"error": "정책 변경은 로컬호스트에서만 허용됩니다."})
+                    return
+                if state.admin_token:
+                    provided = self.headers.get("X-AegisMind-Admin-Token", "")
+                    if provided != state.admin_token:
+                        self._send_json(401, {"error": "유효한 X-AegisMind-Admin-Token 헤더가 필요합니다."})
+                        return
+                try:
+                    state.policy.update_from_dict(body)
+                except ValueError as exc:
+                    self._send_json(400, {"error": str(exc)})
+                    return
                 state.proxy.policy = state.policy
                 self._send_json(200, state.policy.to_dict())
                 return
@@ -222,6 +245,7 @@ def create_server(
     model: str | None = None,
     auto_discover_ollama: bool = True,
     policy_path: str | Path | None = None,
+    admin_token: str | None = None,
 ) -> ThreadingHTTPServer:
-    state = AegisAppState(default_mode, db_path, output_dir, upstream_url, upstream_api_key, model, auto_discover_ollama, policy_path)
+    state = AegisAppState(default_mode, db_path, output_dir, upstream_url, upstream_api_key, model, auto_discover_ollama, policy_path, admin_token)
     return ThreadingHTTPServer((host, port), make_handler(state))

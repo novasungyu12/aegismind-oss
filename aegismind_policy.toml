@@ -8,6 +8,10 @@ drift_drifting_threshold = 35.0
 drift_hijacked_threshold = 65.0
 block_score_threshold = 55
 
+[dlp]
+# DLP 단독 탐지 시 조치: "REDACT" (민감정보 마스킹 후 응답) 또는 "BLOCK" (전체 차단)
+action = "REDACT"
+
 [siem]
 auto_export_siem = true
 siem_log_path = "output/siem_events.jsonl"

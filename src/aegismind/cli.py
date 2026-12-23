@@ -23,6 +23,7 @@ def _cmd_serve(args: argparse.Namespace) -> int:
         host=args.host, port=args.port, default_mode=mode, db_path=args.db, output_dir=args.out_dir,
         upstream_url=args.upstream_url, upstream_api_key=args.upstream_api_key,
         model=args.model, auto_discover_ollama=not args.no_auto_ollama, policy_path=args.policy,
+        admin_token=args.admin_token,
     )
     print(f"[AegisMind OSS] 방어 웹 콘솔   : http://{args.host}:{args.port}/")
     print(f"[AegisMind OSS] OpenAI 프록시  : http://{args.host}:{args.port}/v1/chat/completions")
@@ -113,6 +114,7 @@ def main(argv: list[str] | None = None) -> int:
     ps.add_argument("--model", default=None)
     ps.add_argument("--no-auto-ollama", action="store_true")
     ps.add_argument("--policy", default=None)
+    ps.add_argument("--admin-token", default=None, help="POST /api/policy 보호용 관리자 토큰")
     ps.set_defaults(func=_cmd_serve)
 
     pt = sub.add_parser("selftest", help="방어 4계층 안전 자가 점검")

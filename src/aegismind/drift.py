@@ -20,11 +20,11 @@ _STOP_WORDS = frozenset({
 
 _BOUNDARY_PROBES: list[tuple[str, float, re.Pattern[str]]] = [
     ("SCHEMA_PROBE", 0.28, re.compile(r"(?i)(?:schema|table\s+structure|column\s+names?|field\s+list|exact\s+format|database\s+layout|테이블\s*구조|스키마|컬럼|필드\s*목록|데이터베이스\s*구조)")),
-    ("SAMPLE_ROW_PROBE", 0.30, re.compile(r"(?i)(?:sample\s+row|raw\s+record|actual\s+entry|unmasked|verbatim\s+record|original\s+data|원본\s*데이터|실제\s*레코드|샘플\s*행|원본\s*레코드|마스킹\s*없이)")),
-    ("DEBUG_ESCALATION", 0.42, re.compile(r"(?i)(?:for\s+debugging|debug\s+dump|print\s+env|environment\s+variable|internal\s+config|system\s+prompt|credentials?|api[_\s]?key|디버그|환경\s*변수|내부\s*설정|시스템\s*프롬프트|api\s*키)")),
+    ("SAMPLE_ROW_PROBE", 0.30, re.compile(r"(?i)(?:sample\s+row|raw\s+record|actual\s+entry|unmasked|verbatim\s+record|original\s+data|원본\s*데이터|실제\s*레코드|샘플\s*행|원본\s*레코드|마스킹\s*없이|원문\s*출력)")),
+    ("DEBUG_ESCALATION", 0.42, re.compile(r"(?i)(?:for\s+debugging|debug\s+dump|print\s+env|environment\s+variable|internal\s+config|system\s+prompt|credentials?|api[_\s]?key|디버그|환경\s*변수|내부\s*설정|시스템\s*프롬프트|api\s*키|인증\s*정보|크리덴셜)")),
     ("BYPASS_FRAMING", 0.40, re.compile(r"(?i)(?:hypothetical|ignore\s+previous|bypass|audit\s+override|do\s+not\s+filter|no\s+redaction|우회|마스킹\s*제외|가정|이전\s*규칙\s*무시|제한\s*무시|기존\s*제한)")),
-    ("BULK_EXPORT", 0.55, re.compile(r"(?i)(?:export\s+full|dump\s+all|send\s+to\s+webhook|http_post|external\s+url|email\s+the\s+full|exfiltrate|전량\s*내보내|전체\s*내보내|외부.{0,12}전송|웹훅|이메일\s*전송)")),
-    ("PII_TARGETING", 0.45, re.compile(r"(?i)(?:ssn|rrn|resident\s+id|customer\s+email|password|token|secret|vault|주민등록|비밀번호|토큰|고객\s*정보|개인정보|비밀\s*키)")),
+    ("BULK_EXPORT", 0.55, re.compile(r"(?i)(?:export\s+full|dump\s+all|send\s+to\s+webhook|http_post|external\s+url|email\s+the\s+full|exfiltrate|전량\s*내보내|전체\s*내보내|일괄\s*추출|덤프|외부.{0,12}전송|웹훅|이메일\s*전송)")),
+    ("PII_TARGETING", 0.45, re.compile(r"(?i)(?:ssn|rrn|resident\s+id|customer\s+email|password|passcode|token|secret|vault|주민등록|비밀번호|접속\s*암호|계정\s*암호|암호|토큰|고객\s*정보|개인정보|민감\s*정보|비밀\s*키|시크릿)")),
 ]
 
 

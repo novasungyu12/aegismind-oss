@@ -26,7 +26,7 @@
 ## 4계층 순수 방어 아키텍처
 
 1. **Adversarial Normalizer (`normalizer.py`)**: 읽기 전용으로 비가시 Unicode Tag(`U+E0000`–`U+E007F`), 제로폭/Bidi 제어문자, HTML 주석, Markdown 유출 URL, 재귀 URL/Base64/Hex 인코딩을 **해독·탐지** *(인코더/생성기 미포함)*
-2. **Cognitive Canary (`canary.py`)**: 세션별 허니토큰을 발급해 **7가지 변형 채널**(평문·역순·Base64·역순+Base64·Hex·URL·ROT13·문자 분리) 유출을 탐지
+2. **Cognitive Canary (`canary.py`)**: 세션별 허니토큰을 발급해 **9가지 변형 채널**(평문·역순·Base64·역순+Base64·Hex·URL·ROT13·문자 분리·분리 역순) 유출을 탐지
 3. **Provenance & Taint-Tracking (`taint.py`)**: HMAC-SHA256 출처 서명, 오염 전파 추적, API 키/주민번호 등 DLP 탐지·마스킹, 고권한 도구 제어면 정책 검사
 4. **Intent-Drift Radar (`drift.py`)**: 첫 정상 요청으로 의도 계약을 고정하고 다중 턴 의미 이탈·경계 탐색·권한 상승을 추적(`ALIGNED → DRIFTING → HIJACKED`)
 
@@ -35,7 +35,7 @@
 ## 빠른 시작 (Quick Start)
 
 ```bash
-git clone https://github.com/<your-username>/aegismind-oss.git
+git clone https://github.com/novasungyu12/aegismind-oss.git
 cd aegismind-oss
 ```
 
@@ -45,6 +45,9 @@ $env:PYTHONPATH = "src"
 
 # 1. 방어 웹 콘솔 + OpenAI 호환 보안 프록시 실행 (로컬 Ollama 자동 감지)
 python -m aegismind serve --port 8787 --mode BLOCK
+
+# (선택) 정책 변경 API 관리자 토큰 보호 활성화
+python -m aegismind serve --port 8787 --mode BLOCK --admin-token "your-secret-token"
 
 # 2. 안전한 방어 기능 자가 점검 + HTML 감사 보고서 + SIEM JSONL 생성
 python -m aegismind selftest all --report --export-siem
@@ -64,6 +67,13 @@ python3 -m aegismind serve --port 8787 --mode BLOCK
 
 - 방어 웹 콘솔: http://127.0.0.1:8787/
 - OpenAI 호환 보안 프록시: `POST http://127.0.0.1:8787/v1/chat/completions`
+
+---
+
+### 외부 보안 정책 (`aegismind_policy.toml`)
+- `[dlp] action = "REDACT"` (기본값): DLP 단독 탐지 시 응답을 차단하는 대신 `[REDACTED:...]`로 마스킹합니다. `"BLOCK"`으로 바꾸면 전체 차단합니다.
+- `allowlist_phrases`: 허용 구문만 제거한 뒤 나머지 텍스트에 `custom_deny_patterns`를 계속 검사합니다.
+- 사용자 정의 정규식은 길이 제한 및 중첩 수량자(ReDoS) 검증을 통과해야 적용됩니다.
 
 ---
 

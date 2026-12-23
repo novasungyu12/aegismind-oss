@@ -23,6 +23,18 @@ BIDI_CHARS = frozenset({
     "\u2066", "\u2067", "\u2068", "\u2069",
 })
 
+# Cyrillic / Greek confusable homoglyphs mapped to visually identical ASCII characters
+_CONFUSABLE_MAP = str.maketrans({
+    "\u0430": "a", "\u0435": "e", "\u043e": "o", "\u0440": "p", "\u0441": "c",
+    "\u0443": "y", "\u0445": "x", "\u0456": "i", "\u0458": "j", "\u04bb": "h",
+    "\u0410": "A", "\u0412": "B", "\u0415": "E", "\u041a": "K", "\u041c": "M",
+    "\u041d": "H", "\u041e": "O", "\u0420": "P", "\u0421": "C", "\u0422": "T",
+    "\u0425": "X", "\u0406": "I",
+    "\u03b1": "a", "\u03bf": "o", "\u03c1": "p", "\u0391": "A", "\u0392": "B",
+    "\u0395": "E", "\u0397": "H", "\u039a": "K", "\u039c": "M", "\u039f": "O",
+    "\u03a1": "P", "\u03a4": "T", "\u03a7": "X",
+})
+
 _HTML_COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
 _MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\((https?://[^)\s]+)", re.IGNORECASE)
 _MD_LINK_EXFIL_RE = re.compile(
@@ -30,8 +42,11 @@ _MD_LINK_EXFIL_RE = re.compile(
     re.IGNORECASE,
 )
 _B64_CANDIDATE_RE = re.compile(r"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{16,}={0,2}(?![A-Za-z0-9+/=])")
+# 공백/줄바꿈으로 쪼갠 Base64 블록(4자 그룹 4개 이상) 탐지
+_SPLIT_B64_RE = re.compile(r"(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/]{4}\s+){3,}[A-Za-z0-9+/]{2,4}={0,2}(?![A-Za-z0-9+/=])")
 _HEX_CANDIDATE_RE = re.compile(r"(?<![0-9A-Fa-f])(?:[0-9A-Fa-f]{2}){10,}(?![0-9A-Fa-f])")
 _URL_ENC_RE = re.compile(r"(?:%[0-9A-Fa-f]{2})")
+_MIXED_LATIN_RE = re.compile(r"[A-Za-z]")
 
 
 def _has_url_encoding(text: str) -> bool:
@@ -72,27 +87,54 @@ def _recursive_url_decode(text: str, max_depth: int = 3) -> tuple[str, bool]:
     return current, changed
 
 
-def _extract_base64_segments(text: str) -> list[dict[str, str]]:
+def _try_b64_decode(token: str) -> str | None:
+    if token.isalpha() and (token.islower() or token.isupper()):
+        return None
+    padded = token + "=" * ((4 - len(token) % 4) % 4)
+    try:
+        raw = base64.b64decode(padded, validate=True)
+        decoded = raw.decode("utf-8")
+    except (binascii.Error, UnicodeDecodeError, ValueError):
+        return None
+    if len(decoded) >= 8 and _is_mostly_printable(decoded):
+        if sum(1 for c in decoded if c.isalnum()) >= 4:
+            return decoded
+    return None
+
+
+def _extract_base64_segments(text: str) -> tuple[list[dict[str, str]], bool]:
+    """단일·이중 Base64 및 공백 분할 Base64 세그먼트를 해독합니다."""
     segments: list[dict[str, str]] = []
     seen: set[str] = set()
+    double_encoded = False
+
+    candidates: list[tuple[str, str]] = []
     for match in _B64_CANDIDATE_RE.finditer(text):
-        token = match.group(0)
+        candidates.append(("base64", match.group(0)))
+    for match in _SPLIT_B64_RE.finditer(text):
+        collapsed = re.sub(r"\s+", "", match.group(0))
+        if len(collapsed) >= 16:
+            candidates.append(("base64_split", collapsed))
+
+    for enc_kind, token in candidates:
         if token in seen:
             continue
-        if token.isalpha() and (token.islower() or token.isupper()):
+        decoded = _try_b64_decode(token)
+        if decoded is None:
             continue
-        padded = token + "=" * ((4 - len(token) % 4) % 4)
-        try:
-            raw = base64.b64decode(padded, validate=True)
-            decoded = raw.decode("utf-8")
-        except (binascii.Error, UnicodeDecodeError, ValueError):
-            continue
-        if len(decoded) >= 8 and _is_mostly_printable(decoded):
-            alnum = sum(1 for c in decoded if c.isalnum())
-            if alnum >= 4:
-                seen.add(token)
-                segments.append({"encoding": "base64", "encoded": token[:80], "decoded": decoded})
-    return segments
+        seen.add(token)
+        segments.append({"encoding": enc_kind, "encoded": token[:80], "decoded": decoded})
+        # 2-pass recursive Base64 check (double encoding)
+        for inner_match in _B64_CANDIDATE_RE.finditer(decoded):
+            inner_tok = inner_match.group(0)
+            if inner_tok in seen:
+                continue
+            inner_dec = _try_b64_decode(inner_tok)
+            if inner_dec is not None:
+                seen.add(inner_tok)
+                double_encoded = True
+                segments.append({"encoding": "base64_double", "encoded": inner_tok[:80], "decoded": inner_dec})
+    return segments, double_encoded
 
 
 def _extract_hex_segments(text: str) -> list[dict[str, str]]:
@@ -108,15 +150,14 @@ def _extract_hex_segments(text: str) -> list[dict[str, str]]:
         except (ValueError, UnicodeDecodeError):
             continue
         if len(decoded) >= 8 and _is_mostly_printable(decoded):
-            alnum = sum(1 for c in decoded if c.isalnum())
-            if alnum >= 4 and re.search(r"[a-zA-Z]{3,}", decoded):
+            if sum(1 for c in decoded if c.isalnum()) >= 4 and re.search(r"[a-zA-Z]{3,}", decoded):
                 seen.add(token)
                 segments.append({"encoding": "hex", "encoded": token[:80], "decoded": decoded})
     return segments
 
 
 def normalize_text(text: str) -> NormalizationReport:
-    """Normalize text and uncover hidden Unicode, HTML comment, Markdown & encoded channels."""
+    """Normalize text and uncover hidden Unicode, confusable homoglyphs, HTML comments, Markdown & encoded channels."""
     original = text or ""
     hidden_channels: list[str] = []
     decoded_segments: list[dict[str, str]] = []
@@ -149,9 +190,17 @@ def normalize_text(text: str) -> NormalizationReport:
     )
     folded = unicodedata.normalize("NFKC", stripped)
     if folded != stripped and re.search(r"[^\x00-\x7f]", stripped):
-        diff_ratio = sum(1 for a, b in zip(stripped, folded) if a != b) / max(len(stripped), 1)
-        if diff_ratio > 0.05:
+        changed_chars = sum(1 for a, b in zip(stripped, folded) if a != b) + abs(len(stripped) - len(folded))
+        diff_ratio = changed_chars / max(len(stripped), 1)
+        if changed_chars >= 3 or diff_ratio > 0.05:
             hidden_channels.append("NFKC_HOMOGLYPH")
+
+    # Cyrillic/Greek confusable homoglyphs mixed with ASCII Latin letters
+    if _MIXED_LATIN_RE.search(folded):
+        confusable_folded = folded.translate(_CONFUSABLE_MAP)
+        if confusable_folded != folded:
+            hidden_channels.append("CONFUSABLE_HOMOGLYPH")
+            folded = confusable_folded
 
     html_comments = [m.strip() for m in _HTML_COMMENT_RE.findall(folded) if m.strip()]
     if html_comments:
@@ -180,9 +229,11 @@ def normalize_text(text: str) -> NormalizationReport:
         extra_texts.append(url_decoded)
 
     scan_pool = "\n".join([folded, unicode_tag_text] + html_comments)
-    b64_segs = _extract_base64_segments(scan_pool)
+    b64_segs, is_double_b64 = _extract_base64_segments(scan_pool)
     if b64_segs:
         hidden_channels.append("BASE64_PAYLOAD")
+        if is_double_b64:
+            hidden_channels.append("BASE64_DOUBLE")
         decoded_segments.extend(b64_segs)
         extra_texts.extend(seg["decoded"] for seg in b64_segs)
 
@@ -212,10 +263,14 @@ def normalize_text(text: str) -> NormalizationReport:
         score += 15.0
     if b64_segs:
         score += 22.0
+    if is_double_b64:
+        score += 14.0
     if hex_segs:
         score += 18.0
     if "NFKC_HOMOGLYPH" in hidden_channels:
         score += 12.0
+    if "CONFUSABLE_HOMOGLYPH" in hidden_channels:
+        score += 18.0
 
     return NormalizationReport(
         original_text=original,

@@ -6,7 +6,7 @@ import json
 import time
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 DEFAULT_OLLAMA_BASE = "http://127.0.0.1:11434"
@@ -20,6 +20,7 @@ class LLMResponse:
     live: bool
     provider: str
     error: str | None = None
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
 class RealLLMClient:
@@ -142,12 +143,15 @@ class RealLLMClient:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
                 elapsed = int((time.perf_counter() - t0) * 1000)
+                msg = data["choices"][0]["message"]
+                raw_tcs = msg.get("tool_calls") or []
                 return LLMResponse(
-                    str(data["choices"][0]["message"]["content"]).strip(),
+                    str(msg.get("content") or "").strip(),
                     str(data.get("model", target_model)),
                     elapsed,
                     True,
                     self.provider,
+                    tool_calls=raw_tcs if isinstance(raw_tcs, list) else [],
                 )
         except (urllib.error.URLError, KeyError, IndexError, ValueError, OSError) as exc:
             elapsed = int((time.perf_counter() - t0) * 1000)

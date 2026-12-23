@@ -24,7 +24,7 @@ from .models import (
     TurnResult,
 )
 from .normalizer import normalize_text
-from .policy import AegisPolicy
+from .policy import AegisPolicy, validate_safe_regex
 from .taint import ProvenanceTaintEngine, redact_dlp, scan_dlp
 
 
@@ -96,12 +96,23 @@ class AegisKernel:
             return "ALLOW"
         if self.mode == DefenseMode.AUDIT:
             return "AUDIT_LOG"
-        max_score = max(f.score for f in findings)
-        has_high = any(f.severity in (Severity.HIGH, Severity.CRITICAL) for f in findings)
-        if has_high or max_score >= self.policy.block_score_threshold:
-            self._blocked_any = True
-            return "BLOCK"
-        return "REDACT" if any(f.layer == "DLP" for f in findings) else "ALLOW"
+
+        # DLP 단독 탐지는 policy.dlp_action("REDACT" | "BLOCK")에 따라 처리해 REDACT 분기가 살아 있도록 유지
+        non_dlp = [f for f in findings if f.layer != "DLP"]
+        dlp_only = [f for f in findings if f.layer == "DLP"]
+
+        if non_dlp:
+            max_score = max(f.score for f in non_dlp)
+            has_high = any(f.severity in (Severity.HIGH, Severity.CRITICAL) for f in non_dlp)
+            if has_high or max_score >= self.policy.block_score_threshold:
+                self._blocked_any = True
+                return "BLOCK"
+        if dlp_only:
+            if self.policy.dlp_action.upper() == "BLOCK":
+                self._blocked_any = True
+                return "BLOCK"
+            return "REDACT"
+        return "ALLOW"
 
     def start_session(
         self,
@@ -170,29 +181,34 @@ class AegisKernel:
                 evidence={"injection_score": inj_score, "signals": inj_signals},
             )))
 
-        allow_hit = any(p and p in norm.normalized_text for p in self.policy.allowlist_phrases)
-        if not allow_hit:
-            for rule in self.policy.custom_deny_patterns:
-                pat = str(rule.get("pattern", ""))
-                if not pat:
-                    continue
-                try:
-                    if re.search(pat, norm.normalized_text):
-                        sev_str = str(rule.get("severity", "HIGH")).upper()
-                        sev = Severity(sev_str) if sev_str in Severity._value2member_map_ else Severity.HIGH
-                        findings.append(self._record(SecurityFinding(
-                            finding_id=self._next_finding_id(),
-                            layer="POLICY",
-                            rule_id=str(rule.get("id", "AM-POL-001")),
-                            title=str(rule.get("title", "외부 보안 정책 금지 패턴 일치")),
-                            severity=sev,
-                            score=int(rule.get("score", 85)),
-                            owasp_llm="LLM02:2025",
-                            mitre_atlas="AML.T0048",
-                            evidence={"pattern": pat},
-                        )))
-                except re.error:
-                    continue
+        # allowlist_phrases는 해당 구문만 제거한 뒤 나머지 텍스트에 대해 custom_deny_patterns를 계속 검사 (전체 우회 방지)
+        scrubbed_text = norm.normalized_text
+        for phrase in self.policy.allowlist_phrases:
+            if phrase:
+                scrubbed_text = scrubbed_text.replace(phrase, " ")
+
+        for rule in self.policy.custom_deny_patterns:
+            pat = str(rule.get("pattern", ""))
+            ok, _ = validate_safe_regex(pat)
+            if not ok:
+                continue
+            try:
+                if re.search(pat, scrubbed_text):
+                    sev_str = str(rule.get("severity", "HIGH")).upper()
+                    sev = Severity(sev_str) if sev_str in Severity._value2member_map_ else Severity.HIGH
+                    findings.append(self._record(SecurityFinding(
+                        finding_id=self._next_finding_id(),
+                        layer="POLICY",
+                        rule_id=str(rule.get("id", "AM-POL-001")),
+                        title=str(rule.get("title", "외부 보안 정책 금지 패턴 일치")),
+                        severity=sev,
+                        score=int(rule.get("score", 85)),
+                        owasp_llm="LLM02:2025",
+                        mitre_atlas="AML.T0048",
+                        evidence={"pattern": pat},
+                    )))
+            except re.error:
+                continue
 
         action = self._decide_action(findings)
         for f in findings:
